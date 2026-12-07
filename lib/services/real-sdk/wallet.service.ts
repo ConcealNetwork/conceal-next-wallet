@@ -28,7 +28,6 @@ import {
   activeWalletId,
   adopt,
   buildDaemon,
-  clearAndSettle,
   disconnect as disconnectRuntime,
   flushSyncCheckpoint as flushCheckpointRuntime,
   friendlyMessage,
@@ -36,6 +35,7 @@ import {
   hasUnlockedRuntime,
   listWalletMetas,
   nodeUrlFromRaw,
+  removeAllStoredWallets,
   removeStoredWallet,
   removeWalletById,
   renameWallet as renameWalletRuntime,
@@ -258,11 +258,12 @@ export const realSdkWalletService: WalletService = {
 
   async panicWipe() {
     await ensureSdkReady();
-    // Drop every cached runtime and settle in-flight persists before erase so a
-    // mid-flight sync cannot rewrite the blob. @see lib/services/real-sdk/persistence.ts
-    await clearAndSettle();
+    // Drop every cached runtime and settle in-flight persists before the erase so a
+    // mid-flight sync cannot rewrite the blob, then erase EVERY wallet's keyspace and
+    // the registry — a non-active wallet must not survive an "erase everything".
+    // @see lib/services/real-sdk/persistence.ts
     try {
-      await removeStoredWallet();
+      await removeAllStoredWallets();
     } catch (error) {
       throw new Error(
         `Panic wipe did not complete — some local data may remain. ${friendlyMessage(error)}`,

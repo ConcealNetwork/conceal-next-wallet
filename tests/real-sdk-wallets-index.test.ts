@@ -12,6 +12,7 @@ import {
   sweepOutbox,
   takeWalletsIndexRecoveryNotice,
   unregisterWallet,
+  unregisterAllWallets,
   updateWallet,
 } from "@/lib/services/real-sdk/wallets-index";
 
@@ -232,5 +233,63 @@ describe("wallets-index (#95)", () => {
 
     await readWalletsIndex();
     expect(takeWalletsIndexRecoveryNotice()).toBe(false);
+  });
+});
+
+describe("wallets-index — panic wipe (unregisterAllWallets)", () => {
+  it("erases every wallet's keyspace and the registry record itself", async () => {
+    const def = await registerWallet({ label: "Default" }); // bare "wallet"
+    const other = await registerWallet({ label: "Other" }); // namespaced, active
+    await storageForWallet(def).setItem("wallet", "DEFAULT-BLOB");
+    await storageForWallet(other).setItem("wallet", "OTHER-BLOB");
+    await storageForWallet(other).setItem("sdkWalletState", "OTHER-STATE");
+
+    await unregisterAllWallets();
+
+    expect(await getSdkWalletStorage().getItem("wallet")).toBeNull(); // active/default erased
+    expect(await storageForWallet(other).getItem("wallet")).toBeNull(); // non-active erased
+    expect(await getSdkWalletStorage().keys()).toEqual([]); // registry record gone too
+    expect((await readWalletsIndex()).wallets).toEqual([]);
+  });
+
+  it("erases envelopes storage holds but the registry never listed (no recovery)", async () => {
+    // A usable registry is trusted as-is, so an unlisted envelope would only be
+    // "recovered" once the record is gone — resurrecting a wallet the user erased.
+    const def = await registerWallet({ label: "Default" });
+    const listed = await registerWallet({ label: "Listed" }); // namespaced, active
+    await unregisterWallet(def.id); // registry now lists ONLY the namespaced wallet
+    const orphanId = "01234567-89ab-cdef-0123-456789abcdef";
+    const raw = getSdkWalletStorage();
+    await storageForWallet(listed).setItem("wallet", "LISTED-BLOB");
+    await raw.setItem("wallet", "UNLISTED-BARE-BLOB");
+    await raw.setItem(`${orphanId}:wallet`, "ORPHAN-BLOB");
+    await raw.setItem(`${orphanId}:sdkWalletState`, "ORPHAN-STATE");
+
+    await unregisterAllWallets();
+
+    expect(await raw.keys()).toEqual([]);
+    expect((await readWalletsIndex()).wallets).toEqual([]);
+    expect(takeWalletsIndexRecoveryNotice()).toBe(false);
+  });
+
+  it("does not leave a stale recovery notice when the registry had to be rebuilt mid-wipe", async () => {
+    const def = await registerWallet({ label: "Default" });
+    const other = await registerWallet({ label: "Other" });
+    await storageForWallet(def).setItem("wallet", "DEFAULT-BLOB");
+    await storageForWallet(other).setItem("wallet", "OTHER-BLOB");
+    await _clearWalletsIndex(); // next read rebuilds the registry from storage
+
+    await unregisterAllWallets();
+
+    expect(await getSdkWalletStorage().keys()).toEqual([]);
+    expect((await readWalletsIndex()).wallets).toEqual([]);
+    expect(takeWalletsIndexRecoveryNotice()).toBe(false);
+  });
+
+  it("leaves non-wallet SDK keys alone and is a no-op on an empty store", async () => {
+    await getSdkWalletStorage().setItem("unrelated", "keep");
+    await unregisterAllWallets();
+    expect(await getSdkWalletStorage().getItem("unrelated")).toBe("keep");
+    expect((await readWalletsIndex()).wallets).toEqual([]);
   });
 });
