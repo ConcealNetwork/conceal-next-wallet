@@ -88,6 +88,7 @@ import {
   setActiveWallet,
   storageForWallet,
   sweepOutbox,
+  unregisterAllWallets,
   unregisterWallet,
   updateWallet,
   type WalletMeta,
@@ -316,9 +317,9 @@ function clearSessionIntents(): void {
 }
 
 /**
- * Remove the ACTIVE wallet (delete / panic-wipe): erase its keyspace and drop it
- * from the registry, reassigning active to a survivor. With no registry yet
- * (legacy single-wallet), fall back to erasing the bare `"wallet"` record.
+ * Remove the ACTIVE wallet (delete): erase its keyspace and drop it from the
+ * registry, reassigning active to a survivor. With no registry yet (legacy
+ * single-wallet), fall back to erasing the bare `"wallet"` record.
  */
 export async function removeStoredWallet(): Promise<void> {
   const active = await getActiveWallet();
@@ -330,6 +331,17 @@ export async function removeStoredWallet(): Promise<void> {
     await dropAndSettle(DEFAULT_WALLET_ID);
     await getActiveWalletStorage().then((storage) => eraseDefaultKeys(storage));
   }
+}
+
+/**
+ * Panic wipe: erase EVERY stored wallet — each keyspace (active or not) and the
+ * registry record itself — so no envelope survives an "erase everything". Every
+ * cached runtime is dropped and in-flight persists settled first, so a mid-flight
+ * sync cannot rewrite a blob after the erase.
+ */
+export async function removeAllStoredWallets(): Promise<void> {
+  await clearAndSettle();
+  await unregisterAllWallets();
 }
 
 // --- multi-wallet helpers (#95) --------------------------------------------
