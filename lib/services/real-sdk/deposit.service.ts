@@ -97,6 +97,7 @@ export const realSdkDepositService: DepositService = {
   async previewCreateDeposit(input: PreviewCreateDepositInput) {
     await ensureSdkReady();
     const rt = requireRuntime();
+    // `/getheight` is a block count (top index + 1): the first block that can include it.
     const lockHeight = await rt.daemon.getHeight();
     const months = clampMonths(input.durationMonths);
     const termBlocks = months * DEPOSIT_MIN_TERM_BLOCK;
@@ -308,6 +309,7 @@ function acceptedDeposit(
     (deposit) => deposit.txHash === txHash,
   );
   if (matched) return matched;
+  // A synced scan ends at the `/getheight` count, so this is the first includable block.
   const interest = calculateDepositInterest({
     amount: amountAtomic,
     term: termBlocks,

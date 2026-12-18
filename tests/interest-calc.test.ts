@@ -1,5 +1,10 @@
+import { DEPOSIT_HEIGHT_V5, UPGRADE_HEIGHT_V9 } from "conceal-wallet-sdk";
 import { describe, expect, it } from "vitest";
-import { computeDepositInterest, getDepositTierIndex } from "@/lib/deposits/interest-calc";
+import {
+  computeDepositInterest,
+  getDepositTierIndex,
+  quoteLockHeight,
+} from "@/lib/deposits/interest-calc";
 
 describe("getDepositTierIndex", () => {
   it("bands by principal", () => {
@@ -33,5 +38,56 @@ describe("computeDepositInterest", () => {
       earPct: 0,
       eirPct: 0,
     });
+  });
+
+  it("prices at the given lock height (v3 before V9, v4 from V9)", () => {
+    expect(computeDepositInterest(20_001, 12, 2_249_999).interestCcx).toBe(1_200.059904);
+    expect(computeDepositInterest(20_001, 12, 2_250_000).interestCcx).toBe(1_200.06);
+  });
+
+  it("previews v4 at UPGRADE_HEIGHT_V9 when the lock height is unknown", () => {
+    const v4 = computeDepositInterest(20_001, 12, UPGRADE_HEIGHT_V9);
+    expect(computeDepositInterest(20_001, 12)).toEqual(v4);
+    for (const unknown of [0, -1, Number.NaN, Number.MAX_SAFE_INTEGER]) {
+      expect(computeDepositInterest(20_001, 12, unknown)).toEqual(v4);
+    }
+  });
+
+  it("keeps the EAR/EIR display on the v4 nominal rates", () => {
+    const r = computeDepositInterest(20_001, 12, UPGRADE_HEIGHT_V9);
+    expect(r.earPct).toBeCloseTo(6.0, 10);
+    expect(r.eirPct).toBeCloseTo(6.0, 10);
+  });
+
+  it("never quotes 0 for a valid 1..12-month term below DEPOSIT_HEIGHT_V5", () => {
+    const heights = [undefined, 2_000_000, UPGRADE_HEIGHT_V9, DEPOSIT_HEIGHT_V5 - 1];
+    for (const lockHeight of heights) {
+      for (let months = 1; months <= 12; months++) {
+        for (const ccx of [1, 9_999, 10_000, 20_000, 1_000_000]) {
+          expect(computeDepositInterest(ccx, months, lockHeight).interestCcx).toBeGreaterThan(0);
+        }
+      }
+    }
+  });
+});
+
+describe("quoteLockHeight", () => {
+  it("uses the known network height (a block count = first includable block)", () => {
+    expect(quoteLockHeight({ networkHeight: 2_250_000, currentHeight: 2_249_990 })).toBe(2_250_000);
+  });
+
+  it("falls back to the scanned height when the network height is unknown", () => {
+    expect(quoteLockHeight({ networkHeight: 0, currentHeight: 2_100_000 })).toBe(2_100_000);
+    expect(
+      quoteLockHeight({ networkHeight: Number.MAX_SAFE_INTEGER, currentHeight: 2_100_000 }),
+    ).toBe(2_100_000);
+  });
+
+  it("falls back to UPGRADE_HEIGHT_V9 when no height is known", () => {
+    expect(quoteLockHeight(undefined)).toBe(UPGRADE_HEIGHT_V9);
+    expect(quoteLockHeight({ networkHeight: 0, currentHeight: 0 })).toBe(UPGRADE_HEIGHT_V9);
+    expect(quoteLockHeight({ networkHeight: Number.MAX_SAFE_INTEGER, currentHeight: 0 })).toBe(
+      UPGRADE_HEIGHT_V9,
+    );
   });
 });
