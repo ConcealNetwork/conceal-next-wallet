@@ -3,16 +3,39 @@ import {
   calculateDepositInterest,
   DEPOSIT_MIN_TERM_BLOCK,
   DEPOSIT_RATE_V3,
+  UPGRADE_HEIGHT_V9,
 } from "conceal-wallet-sdk";
 
-// Shared deposit-interest estimator (V3 model). Extracted from the calculator
-// dialog so the dialog and the Deposits rail compute identically.
+// Shared deposit-interest estimator. Extracted from the calculator dialog so the
+// dialog and the Deposits rail compute identically.
 
 /** Tier index (0–2) for a CCX principal — selects the base-APR band. */
 export function getDepositTierIndex(ccx: number): number {
   if (ccx >= 20000) return 2;
   if (ccx >= 10000) return 1;
   return 0;
+}
+
+/** A real chain height; rejects 0 and the `MAX_SAFE_INTEGER` unreachable-daemon value. */
+function isKnownHeight(height: number | undefined): height is number {
+  return (
+    typeof height === "number" &&
+    Number.isSafeInteger(height) &&
+    height > 0 &&
+    height < Number.MAX_SAFE_INTEGER
+  );
+}
+
+/**
+ * Prospective lock height for a quote. Heights are block counts, i.e. the first block
+ * that can include a new deposit. Unknown ⇒ `UPGRADE_HEIGHT_V9` (display only).
+ */
+export function quoteLockHeight(heights?: {
+  networkHeight?: number;
+  currentHeight?: number;
+}): number {
+  const known = [heights?.networkHeight, heights?.currentHeight].filter(isKnownHeight);
+  return known.length > 0 ? Math.max(...known) : UPGRADE_HEIGHT_V9;
 }
 
 export interface DepositInterestEstimate {
@@ -29,9 +52,14 @@ export interface DepositInterestEstimate {
  * a positive number; anything else yields a zeroed estimate (matches the form's
  * validation). Guarding `months` too keeps the exported contract safe for callers
  * that don't pre-clamp the term (a non-positive term would otherwise drive `ear`
- * below `base` and return a negative period rate).
+ * below `base` and return a negative period rate). `lockHeight` picks the interest
+ * frame; unknown falls back to `UPGRADE_HEIGHT_V9`.
  */
-export function computeDepositInterest(ccx: number, months: number): DepositInterestEstimate {
+export function computeDepositInterest(
+  ccx: number,
+  months: number,
+  lockHeight?: number,
+): DepositInterestEstimate {
   if (
     !Number.isFinite(ccx) ||
     ccx <= 0 ||
@@ -45,12 +73,11 @@ export function computeDepositInterest(ccx: number, months: number): DepositInte
   const mCoin = 10 ** COIN_UNIT_PLACES;
   const atomic = ccx * mCoin;
   const termBlocks = months * DEPOSIT_MIN_TERM_BLOCK;
-  const lockHeight = 999999999;
 
   const interestAtomic = calculateDepositInterest({
     amount: atomic,
     term: termBlocks,
-    lockHeight,
+    lockHeight: isKnownHeight(lockHeight) ? lockHeight : UPGRADE_HEIGHT_V9,
   });
   const interestCcx = interestAtomic / mCoin;
 

@@ -20,8 +20,8 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CcxAmount } from "@/components/wallet/ccx";
-import { computeDepositInterest } from "@/lib/deposits/interest-calc";
-import { useDeposits } from "@/lib/hooks";
+import { computeDepositInterest, quoteLockHeight } from "@/lib/deposits/interest-calc";
+import { useDeposits, useWalletInfo } from "@/lib/hooks";
 import { useI18n } from "@/lib/i18n/i18n-provider";
 import { useFormatters } from "@/lib/i18n/use-formatters";
 import { DEPOSIT_DURATION_OPTIONS } from "@/lib/services/deposit.service";
@@ -35,6 +35,7 @@ export function DepositsRail({ embedded = false }: { embedded?: boolean }) {
   const { t } = useI18n();
   const { formatCcx } = useFormatters();
   const deposits = useDeposits().data;
+  const lockHeight = quoteLockHeight(useWalletInfo().data);
   const lockedDeposits = (deposits ?? []).filter((deposit) => deposit.status === "active");
   const withdrawableDeposits = (deposits ?? []).filter((deposit) => deposit.status === "unlocked");
   const earningDeposits = [...lockedDeposits, ...withdrawableDeposits];
@@ -59,7 +60,7 @@ export function DepositsRail({ embedded = false }: { embedded?: boolean }) {
       ? t("deposits.readyNow")
       : "—";
 
-  // Inline deposit calculator (same V3 estimator as the full dialog).
+  // Inline deposit calculator (same estimator as the full dialog).
   const [calcAmount, setCalcAmount] = useState("1000");
   const [calcTerm, setCalcTerm] = useState("12");
   const calcCcx = Math.floor(Number(calcAmount));
@@ -68,6 +69,7 @@ export function DepositsRail({ embedded = false }: { embedded?: boolean }) {
   const { interestCcx, earPct, eirPct } = computeDepositInterest(
     calcValid ? calcCcx : 0,
     calcMonths,
+    lockHeight,
   );
 
   return (

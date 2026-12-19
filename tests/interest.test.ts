@@ -1,4 +1,9 @@
-import { calculateDepositInterest } from "conceal-wallet-sdk";
+import {
+  calculateDepositInterest,
+  DEPOSIT_HEIGHT_V5,
+  DEPOSIT_MAX_TERM_V1,
+  UPGRADE_HEIGHT_V9,
+} from "conceal-wallet-sdk";
 import { describe, expect, it } from "vitest";
 
 function interest(amount: number, term: number, lockHeight: number): number {
@@ -30,7 +35,7 @@ describe("calculateDepositInterest — legacy V1 path (SDK)", () => {
 
 describe("calculateDepositInterest — golden master (SDK)", () => {
   const M = 1_000_000;
-  const LOCK = 999_999_999;
+  const LOCK = 2_000_000;
 
   // Expectations are daemon/float32 truth (Currency.cpp via Math.fround mirror),
   // not legacy float64 Math.floor artifacts.
@@ -74,5 +79,35 @@ describe("calculateDepositInterest — golden master (SDK)", () => {
       expect(interest(1000 * M, 5040 * 10, LOCK)).toBe(7_159_999);
       expect(interest(50000 * M, 5040 * 4, LOCK)).toBe(140_800_000);
     });
+  });
+});
+
+describe("calculateDepositInterest — V9 interest v4 (SDK)", () => {
+  const M = 1_000_000;
+  const MONTH = 21_900;
+  const DELTA = 20_001 * M;
+
+  it("exposes the conceal-core mainnet heights", () => {
+    expect(UPGRADE_HEIGHT_V9).toBe(2_250_000);
+    expect(DEPOSIT_HEIGHT_V5).toBe(7_883_456);
+    expect(DEPOSIT_MAX_TERM_V1).toBe(1_296_000);
+  });
+
+  it("switches to the integer v4 formula at V9 (inclusive)", () => {
+    expect(interest(DELTA, 12 * MONTH, 2_250_000)).toBe(1_200_060_000);
+    expect(interest(DELTA, 12 * MONTH, 2_249_999)).toBe(1_200_059_904);
+  });
+
+  it("matches the v4 tier edges", () => {
+    expect(interest(1 * M, MONTH, 2_250_000)).toBe(2_416);
+    expect(interest(9_999_999_999, 12 * MONTH, 2_250_000)).toBe(399_999_999);
+    expect(interest(10_000 * M, 12 * MONTH, 2_250_000)).toBe(500_000_000);
+    expect(interest(19_999_999_999, 12 * MONTH, 2_250_000)).toBe(999_999_999);
+    expect(interest(20_000 * M, 12 * MONTH, 2_250_000)).toBe(1_200_000_000);
+  });
+
+  it("pays v4 on the last block before the end of interest, then nothing", () => {
+    expect(interest(DELTA, 12 * MONTH, 7_883_455)).toBe(1_200_060_000);
+    expect(interest(DELTA, 12 * MONTH, 7_883_456)).toBe(0);
   });
 });
