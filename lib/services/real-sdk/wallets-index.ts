@@ -35,8 +35,11 @@ export const DEFAULT_WALLET_ID = "default";
  * (the older 16-random-bytes fallback). Strict on purpose so SDK namespaces living on
  * the same adapter (e.g. `outbox:<hash>`, `wallets-index`) never match.
  */
-const NAMESPACED_WALLET_KEY =
-  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}):wallet$/;
+const WALLET_ID_PATTERN =
+  "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}";
+const NAMESPACED_WALLET_KEY = new RegExp(`^(${WALLET_ID_PATTERN}):wallet$`);
+/** Any key in a wallet's namespaced keyspace (`<id>:<key>`), envelope or not. */
+const NAMESPACED_KEY = new RegExp(`^(${WALLET_ID_PATTERN}):`);
 
 /** One registered wallet. */
 export interface WalletMeta {
@@ -235,24 +238,61 @@ export async function unregisterWallet(id: string): Promise<string | null> {
   const target = index.wallets.find((w) => w.id === id);
   if (!target) return index.activeId;
 
-  // Erase the wallet's records from its keyspace. The DEFAULT wallet's storage is the
-  // RAW adapter (namespace ""), whose keys() returns the registry AND every other
-  // wallet's namespaced keys — so for the default we erase the envelope plus leftover
-  // `outbox:*` hex (same raw keyspace a later first wallet inherits). Never iterate
-  // the rest. A namespaced adapter's keys() is already scoped to that one wallet.
-  if (target.namespace === "") {
-    await eraseDefaultKeys(storageForWallet(target));
-  } else {
-    const storage = storageForWallet(target);
-    for (const key of await storage.keys()) {
-      await storage.removeItem(key);
-    }
-  }
+  await eraseWalletKeyspace(target);
 
   const wallets = index.wallets.filter((w) => w.id !== id);
   const activeId = index.activeId === id ? (wallets[0]?.id ?? DEFAULT_WALLET_ID) : index.activeId;
   await writeWalletsIndex({ activeId, wallets });
   return wallets.length > 0 ? activeId : null;
+}
+
+/**
+ * Erase every record in a wallet's keyspace. The DEFAULT wallet's storage is the
+ * RAW adapter (namespace ""), whose keys() returns the registry AND every other
+ * wallet's namespaced keys — so for the default we erase the envelope plus leftover
+ * `outbox:*` hex (same raw keyspace a later first wallet inherits). Never iterate
+ * the rest. A namespaced adapter's keys() is already scoped to that one wallet.
+ */
+async function eraseWalletKeyspace(meta: Pick<WalletMeta, "namespace">): Promise<void> {
+  const storage = storageForWallet(meta);
+  if (meta.namespace === "") {
+    await eraseDefaultKeys(storage);
+    return;
+  }
+  for (const key of await storage.keys()) {
+    await storage.removeItem(key);
+  }
+}
+
+/**
+ * Panic wipe: erase EVERY wallet's keyspace, then the registry record itself — nothing
+ * is reassigned, the device holds no wallet afterward. Also sweeps namespaced
+ * keyspaces that storage holds but the registry doesn't list: the next
+ * {@link readWalletsIndex} would otherwise "recover" them from their envelopes and
+ * bring a wiped wallet back.
+ */
+export async function unregisterAllWallets(): Promise<void> {
+  const raw = getSdkWalletStorage();
+  const { wallets } = await readWalletsIndex();
+  const erased = new Set<string>();
+  for (const meta of wallets) {
+    await eraseWalletKeyspace(meta);
+    erased.add(meta.id);
+  }
+  for (const key of await raw.keys()) {
+    if (key === LEGACY_WALLET_KEY) {
+      await eraseDefaultKeys(raw);
+      continue;
+    }
+    const match = NAMESPACED_KEY.exec(key);
+    const id = match?.[1];
+    if (id === undefined || erased.has(id)) continue;
+    erased.add(id);
+    await eraseWalletKeyspace({ namespace: id });
+  }
+  await raw.removeItem(INDEX_KEY);
+  // A rebuild triggered by the read above must not toast "registry recovered" later.
+  pendingRecoveryNotice = false;
 }
 
 /** Drop leftover #92 `outbox:*` hex. Never submits it. Safe on a live keyspace. */
