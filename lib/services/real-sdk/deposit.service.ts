@@ -9,6 +9,7 @@ import {
   REMOTE_NODE_FEE_ATOMIC,
 } from "conceal-wallet-sdk";
 import { buildSpendTxMap } from "@/lib/deposits/deposit-status";
+import { quoteLockHeight } from "@/lib/deposits/interest-calc";
 import type {
   CreateDepositInput,
   DepositConstraints,
@@ -16,12 +17,8 @@ import type {
   PreviewCreateDepositInput,
   WithdrawDepositInput,
 } from "@/lib/services/deposit.service";
-import {
-  estimateDepositInterest,
-  estimateDepositUnlockDays,
-  getDepositApr,
-} from "@/lib/services/deposit.service";
-import { deriveApr, mapDeposit, mapDeposits } from "@/lib/services/real-sdk/mappers";
+import { estimateDepositUnlockDays } from "@/lib/services/deposit.service";
+import { atomic, deriveApr, mapDeposit, mapDeposits } from "@/lib/services/real-sdk/mappers";
 import { unminedPendingRecords } from "@/lib/services/real-sdk/pending-store";
 import { ensureSdkReady } from "@/lib/services/real-sdk/ready";
 import { requireRuntime, type SdkRuntime } from "@/lib/services/real-sdk/runtime";
@@ -97,6 +94,7 @@ export const realSdkDepositService: DepositService = {
   async previewCreateDeposit(input: PreviewCreateDepositInput) {
     await ensureSdkReady();
     const rt = requireRuntime();
+    // `/getheight` is a block count (top index + 1): the first block that can include it.
     const lockHeight = await rt.daemon.getHeight();
     const months = clampMonths(input.durationMonths);
     const termBlocks = months * DEPOSIT_MIN_TERM_BLOCK;
@@ -142,13 +140,13 @@ export const realSdkDepositService: DepositService = {
     const parkAuto = (cause: "decoy" | "submit" = "decoy"): Deposit => {
       if (saved) return saved;
       const row = enqueueAuto(rt, draft, cause);
-      saved = queuedDepositView(input, months, "auto", row.id);
+      saved = queuedDepositView(rt, input, months, "auto", row.id);
       return saved;
     };
 
     const parkHung = (hash: string): Deposit => {
       enqueueHung(rt, draft, hash);
-      saved = queuedDepositView(input, months, "hung", hash);
+      saved = queuedDepositView(rt, input, months, "hung", hash);
       return saved;
     };
 
@@ -171,7 +169,7 @@ export const realSdkDepositService: DepositService = {
           throw new Error("Not enough unlocked balance for deposit and network fee.");
         }
         if (failure.reason === "select") throw failure.error;
-        if (failure.reason === "submit" && failure.timedOut) return parkHung(failure.hash);
+        if (failure.reason === "submit" && failure.inFlight) return parkHung(failure.hash);
         return parkAuto(failure.reason === "submit" ? "submit" : "decoy");
       }
       return acceptedDeposit(rt, result.sent.hash, amountAtomic, termBlocks);
@@ -253,7 +251,7 @@ export const realSdkDepositService: DepositService = {
       if (!result.ok) {
         if (!gate.live || result.failure.reason === "skip") return "abandoned";
         const failure = result.failure;
-        if (failure.reason === "submit" && failure.timedOut) {
+        if (failure.reason === "submit" && failure.inFlight) {
           enqueueHung(rt, draft, failure.hash);
           saved = queuedWithdrawView("hung", failure.hash);
           return saved;
@@ -308,6 +306,7 @@ function acceptedDeposit(
     (deposit) => deposit.txHash === txHash,
   );
   if (matched) return matched;
+  // A synced scan ends at the `/getheight` count, so this is the first includable block.
   const interest = calculateDepositInterest({
     amount: amountAtomic,
     term: termBlocks,
@@ -335,17 +334,23 @@ function acceptedDeposit(
 }
 
 /**
- * Transient view for a merely-parked deposit: display-only (the page toasts and
- * invalidates), so the interest figures reuse the pure estimate helpers instead
- * of a live getHeight that could hang on the same broken link that parked it.
+ * Transient view for a merely-parked deposit, priced like the preview but at the
+ * scanned height: a live getHeight could hang on the broken link that parked it.
  */
 function queuedDepositView(
+  rt: SdkRuntime,
   input: CreateDepositInput,
   months: number,
   queued: "auto" | "hung",
   txHash: string,
 ): Deposit {
-  const interest = estimateDepositInterest(input.amount, months);
+  const amountAtomic = Math.floor(input.amount) * ATOMIC_PER_CCX;
+  const termBlocks = months * DEPOSIT_MIN_TERM_BLOCK;
+  const interestAtomic = calculateDepositInterest({
+    amount: amountAtomic,
+    term: termBlocks,
+    lockHeight: quoteLockHeight({ currentHeight: rt.state.scannedHeight }),
+  });
   return {
     id: `${txHash}:0`,
     txHash,
@@ -353,11 +358,11 @@ function queuedDepositView(
     amount: ccxAmount(Math.floor(input.amount)),
     status: "active",
     durationMonths: months,
-    apr: getDepositApr(months),
-    interest: ccxAmount(interest),
+    apr: deriveApr(amountAtomic, interestAtomic, termBlocks),
+    interest: atomic(interestAtomic),
     unlocksInDays: estimateDepositUnlockDays(months),
     progressPct: 0,
-    address: requireRuntime().account.address,
+    address: rt.account.address,
     queued,
   };
 }

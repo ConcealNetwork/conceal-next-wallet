@@ -1,6 +1,22 @@
 /**
  * Shared test helpers (not a test file — excluded from the `*.test.ts` run pattern).
  */
+import { DaemonRequestError, type DaemonRequestErrorCode } from "conceal-wallet-sdk";
+
+/** A typed SDK daemon failure on `sendrawtransaction`; `status` applies to `http` only. */
+export function daemonError(code: DaemonRequestErrorCode, status?: number): DaemonRequestError {
+  const path = "sendrawtransaction";
+  return new DaemonRequestError(code, `Daemon request to "${path}" failed (${code}).`, {
+    path,
+    status,
+    timeoutMs: code === "timeout" ? 10000 : undefined,
+  });
+}
+
+/** The typed error the SDK daemon client throws when a request exceeds its timeout. */
+export function daemonTimeout(): DaemonRequestError {
+  return daemonError("timeout");
+}
 
 /**
  * A coinbase-shaped daemon tx (a single `gen` input) for each block in HALF-OPEN `[start, end)`.

@@ -20,7 +20,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { CcxAmount } from "@/components/wallet/ccx";
-import { computeDepositInterest, getDepositTierIndex } from "@/lib/deposits/interest-calc";
+import {
+  computeDepositInterest,
+  getDepositTierIndex,
+  quoteLockHeight,
+} from "@/lib/deposits/interest-calc";
+import { useWalletInfo } from "@/lib/hooks";
 import { useI18n } from "@/lib/i18n/i18n-provider";
 import { useFormatters } from "@/lib/i18n/use-formatters";
 import { DEPOSIT_DURATION_OPTIONS } from "@/lib/services/deposit.service";
@@ -47,12 +52,17 @@ export function InterestCalculatorDialog({
   const { formatCcx, formatNumber } = useFormatters();
   const [amount, setAmount] = useState("1000");
   const [term, setTerm] = useState("12");
+  const lockHeight = quoteLockHeight(useWalletInfo().data);
 
   const ccx = Math.floor(Number(amount));
   const amountIsValid = Number.isFinite(ccx) && ccx >= 1;
   const months = Number(term) || 1;
   const tierIdx = getDepositTierIndex(amountIsValid ? ccx : 0);
-  const { interestCcx, earPct, eirPct } = computeDepositInterest(amountIsValid ? ccx : 0, months);
+  const { interestCcx, earPct, eirPct } = computeDepositInterest(
+    amountIsValid ? ccx : 0,
+    months,
+    lockHeight,
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

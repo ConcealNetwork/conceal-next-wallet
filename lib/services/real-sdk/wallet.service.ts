@@ -6,6 +6,7 @@ import {
 } from "conceal-wallet-sdk";
 import { clearPasskeyEnrollment, getPasskeyEnrollment } from "@/lib/auth/biometric-store";
 import { signalUnlockRemoved } from "@/lib/auth/platform-unlock";
+import { resolveCreationHeight } from "@/lib/config/height-at-version";
 import {
   omitMnemonic,
   openEncryptedWallet,
@@ -28,7 +29,6 @@ import {
   activeWalletId,
   adopt,
   buildDaemon,
-  clearAndSettle,
   disconnect as disconnectRuntime,
   flushSyncCheckpoint as flushCheckpointRuntime,
   friendlyMessage,
@@ -36,6 +36,7 @@ import {
   hasUnlockedRuntime,
   listWalletMetas,
   nodeUrlFromRaw,
+  removeAllStoredWallets,
   removeStoredWallet,
   removeWalletById,
   renameWallet as renameWalletRuntime,
@@ -194,12 +195,7 @@ export const realSdkWalletService: WalletService = {
   async prepareCreateWallet() {
     await ensureSdkReady();
     // Seed the draft at the current tip so a new wallet doesn't rescan history.
-    let creationHeight = 0;
-    try {
-      creationHeight = await buildDaemon(nodeUrlFromRaw(freshOptionsRaw())).getHeight();
-    } catch {
-      creationHeight = 0;
-    }
+    const creationHeight = await tipOrPinnedHeight();
     pendingDraft = buildNewWallet(creationHeight);
     return {
       mnemonic: pendingDraft.mnemonic ?? "",
@@ -258,11 +254,12 @@ export const realSdkWalletService: WalletService = {
 
   async panicWipe() {
     await ensureSdkReady();
-    // Drop every cached runtime and settle in-flight persists before erase so a
-    // mid-flight sync cannot rewrite the blob. @see lib/services/real-sdk/persistence.ts
-    await clearAndSettle();
+    // Drop every cached runtime and settle in-flight persists before the erase so a
+    // mid-flight sync cannot rewrite the blob, then erase EVERY wallet's keyspace and
+    // the registry — a non-active wallet must not survive an "erase everything".
+    // @see lib/services/real-sdk/persistence.ts
     try {
-      await removeStoredWallet();
+      await removeAllStoredWallets();
     } catch (error) {
       throw new Error(
         `Panic wipe did not complete — some local data may remain. ${friendlyMessage(error)}`,
@@ -683,6 +680,20 @@ function freshOptionsRaw(): RawWalletV1 {
     nonce: "",
     options: { customNode: false, nodeUrl: "" },
   };
+}
+
+/**
+ * The current daemon tip, or the pinned release height when `getheight` fails or
+ * returns nothing usable — never 0 while the pin is set (no genesis scan).
+ */
+async function tipOrPinnedHeight(): Promise<number> {
+  let daemonHeight: number | undefined;
+  try {
+    daemonHeight = await buildDaemon(nodeUrlFromRaw(freshOptionsRaw())).getHeight();
+  } catch {
+    daemonHeight = undefined;
+  }
+  return resolveCreationHeight(daemonHeight);
 }
 
 /** Clamp a requested scan height to `[0, networkTip]`; default to the current tip. */

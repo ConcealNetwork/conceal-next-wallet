@@ -122,7 +122,7 @@ export const realSdkMessageService: MessageService = {
           throw new Error("Not enough unlocked balance to send a message.");
         }
         if (failure.reason === "select") throw failure.error;
-        if (failure.reason === "submit" && failure.timedOut) {
+        if (failure.reason === "submit" && failure.inFlight) {
           enqueueHung(rt, draft, failure.hash);
           saved = queuedMessageView(
             destinationAddress,

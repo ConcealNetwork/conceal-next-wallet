@@ -16,7 +16,7 @@ import {
 } from "conceal-wallet-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatCcx, truncateAddress } from "@/lib/utils";
-import { coinbaseTxsFor } from "./test-helpers";
+import { coinbaseTxsFor, daemonTimeout } from "./test-helpers";
 
 const OUTBOX_PREFIX = "outbox:";
 
@@ -403,10 +403,7 @@ describe("real-sdk sendTransaction intent enqueue", () => {
     const fundAtomic = 5_000_000;
     const sendAmount = 0.5;
     const { bob, rt, sendRawTransaction } = await installFundedSender(fundAtomic, {
-      sendRawTransaction: () =>
-        Promise.reject(
-          new Error('Daemon request to "sendrawtransaction" timed out after 10000ms.'),
-        ),
+      sendRawTransaction: () => Promise.reject(daemonTimeout()),
     });
     const { realSdkTransactionService } = await import(
       "@/lib/services/real-sdk/transaction.service"
@@ -759,7 +756,7 @@ describe("real-sdk submitHungIntent", () => {
     const sendAmount = 0.5;
     const firstHash = "hash-hung-first";
     const { bob, rt, sendRawTransaction, networkHeight } = await installFundedSender(fundAtomic, {
-      sendRawTransaction: () => Promise.reject(new Error("Daemon request timed out after 10000ms")),
+      sendRawTransaction: () => Promise.reject(daemonTimeout()),
     });
     const { realSdkTransactionService } = await import(
       "@/lib/services/real-sdk/transaction.service"

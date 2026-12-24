@@ -47,7 +47,7 @@ export function PanicWipeDialog({ isMock, onConfirm }: { isMock: boolean; onConf
           <AlertDialogDescription>
             {isMock
               ? "This clears the mock wallet session plus all local settings and transaction notes, returning you to the open wallet screen."
-              : "This permanently erases the encrypted wallet, all settings, your custom node, and every local transaction note from this browser. Make sure your recovery phrase is backed up — this cannot be undone."}
+              : "This permanently erases every wallet stored in this browser — including any added wallets — plus all settings, your custom node, and every local transaction note. Make sure your recovery phrases are backed up — this cannot be undone."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="space-y-2">

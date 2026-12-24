@@ -177,7 +177,7 @@ export const realSdkTransactionService: TransactionService = {
           return "abandoned";
         }
         if (!gate.live) return "abandoned";
-        if (failure.reason === "submit" && failure.timedOut) {
+        if (failure.reason === "submit" && failure.inFlight) {
           savedIntent = queueHung(rt, input, failure.hash);
         } else {
           savedIntent = queueAuto(rt, input, failure.reason === "submit" ? "submit" : "decoy");

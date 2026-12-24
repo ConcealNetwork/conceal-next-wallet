@@ -17,7 +17,7 @@ An intent is created only after the user has confirmed a spend on a synced walle
 
 **Auto.** No transaction hash exists yet, or the daemon answered and refused. The payload is enough to build a fresh transaction later. Cause is `decoy` (the node was not reached: offline tab, height, fee address, or decoys) or `submit` (the node answered with a reject). After two synced ticks the drain rebuilds it. Five decoy failures or three submit failures drop it and toast `queueCopy.exhaustToast`. A rebuild that finds the funds gone, the deposit locked or missing, the message TTL expired, or nothing left to fuse drops the row with no toast.
 
-**Hung.** A hash exists and the submit call's error text contains `timed out`. The row stores every hash that submit produced and does not auto-rebuild. It is marked sent when any of those hashes is known to the node: mined, seen in the pool, or relay-accepted by this wallet (a pending hold). Submit builds again only when none of them is. A height or connect error whose text contains `timed out` is still **auto**, because no hash exists and nothing was broadcast.
+**Hung.** A hash exists and the submit call failed with an SDK `DaemonRequestError` that may mean the daemon already relayed it: code `timeout`, `network`, `decode`, or `http` with status 502 or higher. The classification uses the error's typed `code`, never its message text. An untyped error, a relay reject, or an HTTP status below 502 stays **auto** `submit`. The row stores every hash that submit produced and does not auto-rebuild. It is marked sent when any of those hashes is known to the node: mined, seen in the pool, or relay-accepted by this wallet (a pending hold). Submit builds again only when none of them is. A height or connect error whose text contains `timed out` is still **auto**, because no hash exists and nothing was broadcast.
 
 These calls throw and store nothing:
 
@@ -32,7 +32,7 @@ A relay accept stores a pending record and no intent. Nothing after the accept c
 
 ## Caller map
 
-| Confirmed action | 10s hang before a hash | Tab offline | Node not reached before a hash | Decoy fetch fails | Submit error contains `timed out` | Relay reject or other submit error |
+| Confirmed action | 10s hang before a hash | Tab offline | Node not reached before a hash | Decoy fetch fails | Submit possibly relayed (timeout, network, decode, HTTP 502+) | Relay reject or other submit error |
 | --- | --- | --- | --- | --- | --- | --- |
 | Send | auto, or hung if a hash already exists | auto `decoy` | auto `decoy` (fee address is not swallowed) | auto `decoy` | hung | auto `submit` |
 | Create deposit | same as send | auto `decoy` | auto `decoy` (fee address is not swallowed) | auto `decoy` | hung | auto `submit` |

@@ -85,8 +85,9 @@ export interface WalletService {
   finalizeCreateWallet(input: FinalizeCreateWalletInput): Promise<WalletInfo>;
   deleteStoredWallet(): Promise<void>;
   /**
-   * Panic wipe: delete the stored wallet AND clear all persisted wallet-engine
-   * state (settings, custom node, …), terminating any sync workers. The UI layer
+   * Panic wipe: erase EVERY stored wallet on the device (all keyspaces + the wallet
+   * registry, not just the active one) and all persisted wallet-engine state
+   * (settings, custom node, …), terminating any sync workers. The UI layer
    * additionally clears mode-agnostic local data (tx notes, prefs).
    */
   panicWipe(): Promise<void>;

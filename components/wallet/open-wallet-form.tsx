@@ -112,7 +112,7 @@ export function useWalletDelete() {
 }
 
 /**
- * Panic wipe: erase everything local. Deletes the wallet + all wallet-engine
+ * Panic wipe: erase everything local. Deletes every stored wallet + all wallet-engine
  * state (via the service), then clears mode-agnostic browser data — transaction
  * notes and React Query cache — and returns to the open-wallet screen.
  */
