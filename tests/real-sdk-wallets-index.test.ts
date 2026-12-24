@@ -11,8 +11,8 @@ import {
   storageForWallet,
   sweepOutbox,
   takeWalletsIndexRecoveryNotice,
-  unregisterWallet,
   unregisterAllWallets,
+  unregisterWallet,
   updateWallet,
 } from "@/lib/services/real-sdk/wallets-index";
 

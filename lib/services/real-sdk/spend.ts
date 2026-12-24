@@ -20,6 +20,7 @@ import {
   fusion,
   getBalance,
   getUnspentOutputs,
+  isDaemonRequestError,
   isOptimizationNeeded,
   isValidAddress,
   MESSAGE_TX_AMOUNT_ATOMIC,
@@ -322,14 +323,20 @@ export async function submitRawHex(
 /**
  * Classified submit stage shared by every spend pipeline (send, deposit, withdraw,
  * message, fusion): submit the hex, then classify — `accepted` (relay OK), `skip`
- * (the gate went dead), or `submit` (`timedOut` marks a possible in-flight broadcast
+ * (the gate went dead), or `submit` (`inFlight` marks a possible in-flight broadcast
  * so callers park a hash-watching hung intent instead of blind-retrying).
  *
  * A relay OK that lands after the gate died is still `accepted` while the runtime is
  * unlocked: the pending hold must be written so the inputs stay held and the hung
  * row can see the hash.
  */
-type SubmitStage = { kind: "accepted" } | { kind: "skip" } | { kind: "submit"; timedOut: boolean };
+type SubmitStage = { kind: "accepted" } | { kind: "skip" } | { kind: "submit"; inFlight: boolean };
+
+/** Submit errors the SDK documents as possibly relayed: timeout, network, decode, HTTP 502+. */
+function maybeRelayed(error: unknown): boolean {
+  if (!isDaemonRequestError(error)) return false;
+  return error.code !== "http" || (error.status ?? 0) >= 502;
+}
 
 async function submitStage(
   rt: SdkRuntime,
@@ -342,13 +349,12 @@ async function submitStage(
     status = result.status;
   } catch (error) {
     if (!gate()) return { kind: "skip" };
-    const timedOut = error instanceof Error && error.message.includes("timed out");
-    return { kind: "submit", timedOut };
+    return { kind: "submit", inFlight: maybeRelayed(error) };
   }
   const accepted = relayAccepted(status ?? "");
   if (accepted && isLiveRuntime(rt)) return { kind: "accepted" };
   if (!gate()) return { kind: "skip" };
-  if (!accepted) return { kind: "submit", timedOut: false };
+  if (!accepted) return { kind: "submit", inFlight: false };
   return { kind: "accepted" };
 }
 
@@ -420,14 +426,14 @@ export type SendPipelineRequest = {
  * carries the raw selectableOutputs error (the interactive path rethrows it),
  * `decoy` = link/fee/decoy-fetch failure, `skip` = the caller's gate went dead
  * (lock/switch/offline) at a checkpoint, `submit` = relay error or non-OK status
- * (`timedOut` lets the interactive path park a hung intent watching the hash).
+ * (`inFlight` lets the interactive path park a hung intent watching the hash).
  */
 export type SendPipelineFailure =
   | { reason: "unfunded" }
   | { reason: "select"; error: unknown }
   | { reason: "decoy" }
   | { reason: "skip" }
-  | { reason: "submit"; timedOut: boolean; hash: string };
+  | { reason: "submit"; inFlight: boolean; hash: string };
 
 export type SendPipelineSuccess = {
   hash: string;
@@ -558,7 +564,7 @@ export async function runSendPipeline(
   if (stage.kind === "submit") {
     return {
       ok: false,
-      failure: { reason: "submit", timedOut: stage.timedOut, hash: built.hash },
+      failure: { reason: "submit", inFlight: stage.inFlight, hash: built.hash },
     };
   }
 
@@ -757,7 +763,7 @@ export async function runDepositPipeline(
   const stage = await submitStage(rt, built, opts.gate);
   if (stage.kind === "skip") return { ok: false, failure: deadGate() };
   if (stage.kind === "submit") {
-    return { ok: false, failure: { reason: "submit", timedOut: stage.timedOut, hash: built.hash } };
+    return { ok: false, failure: { reason: "submit", inFlight: stage.inFlight, hash: built.hash } };
   }
 
   // Post-accept only (#110): lock the inputs against re-selection, then persist.
@@ -808,7 +814,7 @@ export async function runWithdrawPipeline(
   const stage = await submitStage(rt, built, opts.gate);
   if (stage.kind === "skip") return { ok: false, failure: { reason: "skip" } };
   if (stage.kind === "submit") {
-    return { ok: false, failure: { reason: "submit", timedOut: stage.timedOut, hash: built.hash } };
+    return { ok: false, failure: { reason: "submit", inFlight: stage.inFlight, hash: built.hash } };
   }
 
   recordTxPrivateKey(rt, built);
@@ -926,7 +932,7 @@ export async function runMessagePipeline(
   const stage = await submitStage(rt, built, opts.gate);
   if (stage.kind === "skip") return { ok: false, failure: deadGate() };
   if (stage.kind === "submit") {
-    return { ok: false, failure: { reason: "submit", timedOut: stage.timedOut, hash: built.hash } };
+    return { ok: false, failure: { reason: "submit", inFlight: stage.inFlight, hash: built.hash } };
   }
 
   // Post-accept only: pending out, sender's copy, outbound PID trail.
@@ -1029,7 +1035,7 @@ export async function runFusionPipeline(
   const stage = await submitStage(rt, built, opts.gate);
   if (stage.kind === "skip") return { ok: false, failure: deadGate() };
   if (stage.kind === "submit") {
-    return { ok: false, failure: { reason: "submit", timedOut: stage.timedOut, hash: built.hash } };
+    return { ok: false, failure: { reason: "submit", inFlight: stage.inFlight, hash: built.hash } };
   }
 
   // Post-accept only. Fusion pays the fee to self; the hold is the fee, while the

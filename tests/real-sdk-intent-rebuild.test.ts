@@ -29,6 +29,7 @@ import {
   tickSynced,
   type WalletIntent,
 } from "@/lib/services/real-sdk/send-intent";
+import { daemonTimeout } from "./test-helpers";
 
 const ATOMIC = 10 ** COIN_UNIT_PLACES;
 const TERM = DEPOSIT_MIN_TERM_BLOCK; // minimum whole-month term
@@ -416,7 +417,7 @@ describe("rebuildSend failure mapping (pinned to the shared pipelineToRebuildRes
   it("parks a timed-out submit as a hung result carrying the built hash", async () => {
     await init();
     const { alice, rt, sendRawTransaction } = await installRuntime(5 * ATOMIC, {
-      sendRawTransaction: () => Promise.reject(new Error("Daemon request timed out after 10000ms")),
+      sendRawTransaction: () => Promise.reject(daemonTimeout()),
     });
     const { rebuildSend } = await import("@/lib/services/real-sdk/intent-drain");
 
@@ -547,7 +548,7 @@ describe("queued field propagation (interactive returns)", () => {
     await init();
     const depositAmount = 5 * ATOMIC;
     const { alice, rt } = await installRuntime(20 * ATOMIC, {
-      sendRawTransaction: () => Promise.reject(new Error("Daemon request timed out after 10000ms")),
+      sendRawTransaction: () => Promise.reject(daemonTimeout()),
     });
     const { owned } = await seedUnlockedDeposit(alice, rt, depositAmount);
     const { realSdkDepositService } = await import("@/lib/services/real-sdk/deposit.service");

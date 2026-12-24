@@ -11,11 +11,11 @@ export const queueCopy = {
   submit: "Submit",
   exhaustToast: "Resubmit failed due to connectivity. Try later or another remote node.",
   hungToast: {
-    send: "Submit timed out. The payment may already be on the network.",
-    deposit: "Submit timed out. The deposit may already be on the network.",
-    withdraw: "Submit timed out. The withdrawal may already be on the network.",
-    message: "Submit timed out. The message may already be on the network.",
-    fusion: "Submit timed out. The fusion transaction may already be on the network.",
+    send: "Submit got no clear answer. The payment may already be on the network.",
+    deposit: "Submit got no clear answer. The deposit may already be on the network.",
+    withdraw: "Submit got no clear answer. The withdrawal may already be on the network.",
+    message: "Submit got no clear answer. The message may already be on the network.",
+    fusion: "Submit got no clear answer. The fusion transaction may already be on the network.",
   },
   queuedToast: {
     send: "Payment not submitted. Saved to send after sync.",

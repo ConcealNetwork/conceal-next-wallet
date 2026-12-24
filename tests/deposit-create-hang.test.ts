@@ -4,13 +4,22 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 import {
+  COIN_UNIT_PLACES,
+  calculateDepositInterest,
   createAccount,
   createWalletState,
   crypto,
+  type DaemonRequestErrorCode,
+  DEPOSIT_HEIGHT_V5,
+  DEPOSIT_MIN_TERM_BLOCK,
   init,
   type transactions as txns,
+  UPGRADE_HEIGHT_V9,
 } from "conceal-wallet-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { daemonError, daemonTimeout } from "./test-helpers";
+
+const ATOMIC = 10 ** COIN_UNIT_PLACES;
 
 function fundOwnedOutput(
   owner: ReturnType<typeof createAccount>,
@@ -45,6 +54,7 @@ type Hooks = {
   fee?: () => Promise<string>;
   height?: () => Promise<number>;
   submit?: () => Promise<{ status: string }>;
+  scanned?: number;
 };
 
 async function install(hooks: Hooks = {}) {
@@ -65,7 +75,7 @@ async function install(hooks: Hooks = {}) {
     },
     state: {
       ...createWalletState(alice),
-      scannedHeight: 10,
+      scannedHeight: hooks.scanned ?? 10,
       outputs: [fundOwnedOutput(alice, 5_000_000)],
     },
     daemon: {
@@ -118,6 +128,30 @@ describe("createDeposit hang window", () => {
     expect(sendRawTransaction).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { scanned: 2_000_000, lockHeight: 2_000_000 },
+    { scanned: 0, lockHeight: UPGRADE_HEIGHT_V9 },
+  ])(
+    "prices a parked deposit at scanned height $scanned, not the live height",
+    async ({ scanned, lockHeight }) => {
+      vi.stubGlobal("navigator", { onLine: false });
+      const liveHeight = DEPOSIT_HEIGHT_V5;
+      await install({ scanned, height: () => Promise.resolve(liveHeight) });
+      const { realSdkDepositService } = await import("@/lib/services/real-sdk/deposit.service");
+      const { deriveApr } = await import("@/lib/services/real-sdk/mappers");
+      const amount = 3 * ATOMIC;
+      const term = 12 * DEPOSIT_MIN_TERM_BLOCK;
+      const expected = calculateDepositInterest({ amount, term, lockHeight });
+
+      const deposit = await realSdkDepositService.createDeposit({ amount: 3, durationMonths: 12 });
+
+      expect(deposit.queued).toBe("auto");
+      expect(expected).not.toBe(calculateDepositInterest({ amount, term, lockHeight: liveHeight }));
+      expect(deposit.interest.atomic).toBe(expected);
+      expect(deposit.apr).toBe(deriveApr(amount, expected, term));
+    },
+  );
+
   it("parks an auto intent when the fee call times out before a hash exists", async () => {
     const { rt, sendRawTransaction } = await install({
       fee: () => Promise.reject(new Error("Daemon request timed out after 10000ms")),
@@ -163,7 +197,7 @@ describe("createDeposit hang window", () => {
 
   it("parks hung with the hash when submit times out after the deposit is built", async () => {
     const { rt, sendRawTransaction } = await install({
-      submit: () => Promise.reject(new Error("Daemon request timed out after 10000ms")),
+      submit: () => Promise.reject(daemonTimeout()),
     });
     const { realSdkDepositService } = await import("@/lib/services/real-sdk/deposit.service");
     const { listIntents } = await import("@/lib/services/real-sdk/send-intent");
@@ -174,6 +208,48 @@ describe("createDeposit hang window", () => {
     expect(sendRawTransaction).toHaveBeenCalledOnce();
     expect(listIntents(rt)[0]?.state).toBe("hung");
     expect(listIntents(rt)[0]?.watchedHash).toBe(deposit.txHash);
+  });
+
+  it.each<[DaemonRequestErrorCode, number | undefined]>([
+    ["network", undefined],
+    ["decode", undefined],
+    ["http", 502],
+    ["http", 504],
+  ])(
+    "parks hung with the hash when submit fails with a possibly relayed %s %s",
+    async (code, status) => {
+      const { rt, sendRawTransaction } = await install({
+        submit: () => Promise.reject(daemonError(code, status)),
+      });
+      const { realSdkDepositService } = await import("@/lib/services/real-sdk/deposit.service");
+      const { listIntents } = await import("@/lib/services/real-sdk/send-intent");
+
+      const deposit = await realSdkDepositService.createDeposit({ amount: 1, durationMonths: 1 });
+
+      expect(deposit.queued).toBe("hung");
+      expect(sendRawTransaction).toHaveBeenCalledOnce();
+      expect(listIntents(rt)[0]?.state).toBe("hung");
+      expect(listIntents(rt)[0]?.watchedHash).toBe(deposit.txHash);
+    },
+  );
+
+  it.each([
+    ["http 500", () => daemonError("http", 500)],
+    ["http 400", () => daemonError("http", 400)],
+    ["an untyped error that only says timed out", () => new Error("upstream timed out")],
+  ])("parks auto, not hung, when submit fails with %s", async (_label, makeError) => {
+    const { rt, sendRawTransaction } = await install({
+      submit: () => Promise.reject(makeError()),
+    });
+    const { realSdkDepositService } = await import("@/lib/services/real-sdk/deposit.service");
+    const { listIntents } = await import("@/lib/services/real-sdk/send-intent");
+
+    const deposit = await realSdkDepositService.createDeposit({ amount: 1, durationMonths: 1 });
+
+    expect(deposit.queued).toBe("auto");
+    expect(sendRawTransaction).toHaveBeenCalledOnce();
+    expect(listIntents(rt)[0]?.state).toBe("auto");
+    expect(listIntents(rt)[0]?.watchedHash).toBeUndefined();
   });
 
   it("returns the relayed deposit without waiting on a height call that never returns", async () => {

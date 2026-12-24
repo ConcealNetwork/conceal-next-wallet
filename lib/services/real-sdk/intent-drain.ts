@@ -73,7 +73,7 @@ function pipelineToRebuildResult<Sent>(result: SpendPipelineResult<Sent>): Rebui
   if (failure.reason === "unfunded" || failure.reason === "select") return "unfunded";
   if (failure.reason === "decoy") return "decoy";
   if (failure.reason === "skip") return "skip";
-  if (failure.reason === "submit" && failure.timedOut) return { hung: failure.hash };
+  if (failure.reason === "submit" && failure.inFlight) return { hung: failure.hash };
   return "submit";
 }
 

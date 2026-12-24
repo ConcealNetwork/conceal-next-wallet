@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SdkRuntime } from "@/lib/services/real-sdk/runtime-registry";
 import { clearIntents, listIntents } from "@/lib/services/real-sdk/send-intent";
 import { connectHangMs, lateGraceMs, probeHangMs } from "@/lib/services/real-sdk/spend";
+import { daemonTimeout } from "./test-helpers";
 
 function fundOwnedOutput(
   owner: ReturnType<typeof createAccount>,
@@ -262,9 +263,7 @@ describe("sendTransaction hang-window parity (#402)", () => {
   });
 
   it("submit rejected with a timeout: parks a queued-hung send intent on the built hash", async () => {
-    const sendRawTransaction = vi.fn(() =>
-      Promise.reject(new Error("Daemon request timed out after 10000ms.")),
-    );
+    const sendRawTransaction = vi.fn(() => Promise.reject(daemonTimeout()));
     const { bob, rt, send } = await install({ sendRawTransaction });
 
     const tx = await send({ address: bob.address, amount: 0.5 });

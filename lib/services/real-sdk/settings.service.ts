@@ -209,7 +209,7 @@ export const realSdkSettingsService: SettingsService = {
       if (!result.ok) {
         if (!gate.live || result.failure.reason === "skip") return "abandoned";
         if (result.failure.reason === "select") throw result.failure.error;
-        if (result.failure.reason === "submit" && result.failure.timedOut) {
+        if (result.failure.reason === "submit" && result.failure.inFlight) {
           enqueueHung(rt, draft, result.failure.hash);
           saved = { ok: true, optimized: false, queued: "hung" };
           return saved;
