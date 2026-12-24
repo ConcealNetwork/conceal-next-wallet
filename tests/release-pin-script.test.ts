@@ -1,7 +1,11 @@
 // Copyright (c) 2026 Conceal Network, Conceal Devs
 // SPDX-License-Identifier: BSD-3-Clause
 
-import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   parseDaemonHeight,
   pickPinnedHeight,
@@ -23,7 +27,10 @@ const answered = (nodeUrl: string, body: unknown) => ({ nodeUrl, body });
 
 describe("parseDaemonHeight", () => {
   it("accepts an OK status with a positive safe-integer height", () => {
-    expect(parseDaemonHeight(ok(2207562))).toBe(2207562);
+    const height = parseDaemonHeight(ok(2207562));
+    expect(height).toBe(2207562);
+    expect(typeof height).toBe("number");
+    expect(Number.isSafeInteger(height)).toBe(true);
   });
 
   it("rejects a non-OK or missing status", () => {
@@ -33,7 +40,18 @@ describe("parseDaemonHeight", () => {
   });
 
   it("rejects a height that is not a positive safe integer", () => {
-    for (const height of [0, -5, 2207562.5, "2207562", null, undefined]) {
+    for (const height of [
+      0,
+      -5,
+      2207562.5,
+      "2207562",
+      null,
+      undefined,
+      Number.POSITIVE_INFINITY,
+      Number.MAX_SAFE_INTEGER + 1,
+      true,
+      {},
+    ]) {
       expect(() => parseDaemonHeight(ok(height as number))).toThrow(/invalid height/);
     }
   });
@@ -111,5 +129,116 @@ describe("shouldWritePin", () => {
 
   it("always writes when there is no usable pin yet", () => {
     expect(shouldWritePin(0, 1)).toBe(true);
+  });
+});
+
+/**
+ * The script itself, end to end and offline: it runs in a temp directory (so
+ * the committed `lib/config/release-pin.json` is never touched) against a
+ * stubbed `fetch`, and only the daemon answers come from the test.
+ */
+
+const SCRIPT = path.join(process.cwd(), "scripts", "sync-release-pin.mjs");
+const TEST_VERSION = "0.0.0-test";
+
+const FETCH_STUB = `
+const replies = JSON.parse(process.env.RELEASE_PIN_TEST_REPLIES);
+globalThis.fetch = async (url) => {
+  const reply = replies[url];
+  if (!reply) throw new TypeError("fetch failed");
+  return new Response(reply.text, { status: reply.status ?? 200 });
+};
+`;
+
+const getHeightUrl = (nodeUrl: string) => `${nodeUrl}getheight`;
+const daemonReply = (body: unknown) => ({ text: JSON.stringify(body) });
+const pinText = (heightAtVersion: number) =>
+  `{\n  "version": "${TEST_VERSION}",\n  "heightAtVersion": ${heightAtVersion}\n}\n`;
+
+let workDir: string;
+let pinFile: string;
+
+beforeEach(async () => {
+  workDir = await mkdtemp(path.join(tmpdir(), "release-pin-"));
+  await mkdir(path.join(workDir, "lib", "config"), { recursive: true });
+  await writeFile(path.join(workDir, "package.json"), JSON.stringify({ version: TEST_VERSION }));
+  pinFile = path.join(workDir, "lib", "config", "release-pin.json");
+  await writeFile(path.join(workDir, "fetch-stub.mjs"), FETCH_STUB);
+});
+
+afterEach(async () => {
+  await rm(workDir, { recursive: true, force: true });
+});
+
+function runScript(
+  replies: Record<string, { text: string; status?: number }>,
+  args: string[] = [],
+) {
+  return spawnSync(
+    process.execPath,
+    ["--import", path.join(workDir, "fetch-stub.mjs"), SCRIPT, ...args],
+    {
+      cwd: workDir,
+      encoding: "utf8",
+      env: { ...process.env, RELEASE_PIN_TEST_REPLIES: JSON.stringify(replies) },
+    },
+  );
+}
+
+describe("scripts/sync-release-pin.mjs (offline)", () => {
+  it("writes { version, heightAtVersion } plus a trailing newline from a valid node", async () => {
+    const run = runScript({ [getHeightUrl(NODE_A)]: daemonReply(ok(2226900)) });
+    expect(run.status).toBe(0);
+    expect(await readFile(pinFile, "utf8")).toBe(pinText(2226900));
+  });
+
+  it("falls through to the next node and writes an integer for every hostile answer", async () => {
+    for (const hostile of [
+      { status: "OK", height: 2226999.5 },
+      { status: "OK", height: "2226999" },
+      { status: "OK", height: -1 },
+      { status: "OK", height: 0 },
+      { status: "OK", height: null },
+      { status: "BUSY", height: 2226999 },
+      null,
+      [],
+      "a string",
+    ]) {
+      const run = runScript({
+        [getHeightUrl(NODE_A)]: daemonReply(hostile),
+        [getHeightUrl(NODE_B)]: daemonReply(ok(2226900)),
+      });
+      const why = `${JSON.stringify(hostile)}\n${run.stderr}`;
+      expect(run.status, why).toBe(0);
+      const pin = JSON.parse(await readFile(pinFile, "utf8"));
+      expect(pin, why).toEqual({
+        version: TEST_VERSION,
+        heightAtVersion: 2226900,
+      });
+      expect(Number.isSafeInteger(pin.heightAtVersion), why).toBe(true);
+    }
+  });
+
+  it("leaves the pin untouched when no node is usable", async () => {
+    await writeFile(pinFile, pinText(2226800));
+    const run = runScript({
+      [getHeightUrl(NODE_A)]: daemonReply({ status: "OK", height: "2226900" }),
+      [getHeightUrl(NODE_B)]: daemonReply(ok(0)),
+    });
+    expect(run.status).toBe(1);
+    expect(await readFile(pinFile, "utf8")).toBe(pinText(2226800));
+  });
+
+  it("refuses a lower height, and --force overrides the refusal", async () => {
+    await writeFile(pinFile, pinText(2226900));
+    const replies = { [getHeightUrl(NODE_A)]: daemonReply(ok(2226800)) };
+
+    const refused = runScript(replies);
+    expect(refused.status).toBe(1);
+    expect(await readFile(pinFile, "utf8")).toBe(pinText(2226900));
+
+    const forced = runScript(replies, ["--force"]);
+    expect(forced.status).toBe(0);
+    expect(await readFile(pinFile, "utf8")).toBe(pinText(2226800));
   });
 });
