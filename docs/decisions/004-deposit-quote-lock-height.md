@@ -27,31 +27,40 @@ a new transaction. A synced wallet's `scannedHeight` ends at that same count
 
 ## Decision
 
+Amended 2026-12-26: one pricing helper owns the height rule (it used to be three
+call-site rules, only one of which normalized an unknown height).
+
+- **Every quote goes through `priceDeposit(amountAtomic, termBlocks, height)`**
+  (`lib/deposits/interest-calc.ts`). It is the only place that normalizes the
+  height: 0, a non-integer, or the `Number.MAX_SAFE_INTEGER` value real mode
+  reports for an unreachable daemon counts as unknown. Unknown ⇒
+  `UPGRADE_HEIGHT_V9` (display only: previews v4, never 0 or a genesis-era frame).
+  Callers pass the height as they know it and never pre-normalize.
 - **Real-mode quotes** (`lib/services/real-sdk/deposit.service.ts`):
-  `previewCreateDeposit` passes `rt.daemon.getHeight()` unchanged;
-  `acceptedDeposit` passes `rt.state.scannedHeight` unchanged. No `+ 1`: that
-  would quote v4 one block early at the V9 boundary (count 2 249 999 ⇒ v3).
-- **Calculator** (`lib/deposits/interest-calc.ts`, used by the calculator
-  dialog and the Deposits rail): `computeDepositInterest(ccx, months, lockHeight?)`.
-  Callers pass `quoteLockHeight(walletInfo)`: the larger known of
-  `networkHeight` / `currentHeight`. A height of 0, a non-integer, or the
-  `Number.MAX_SAFE_INTEGER` value real mode reports for an unreachable daemon
-  counts as unknown. Unknown ⇒ `UPGRADE_HEIGHT_V9` (display only: previews
-  v4, never 0).
+  `previewCreateDeposit` passes `rt.daemon.getHeight()`; `acceptedDeposit` and the
+  parked view pass `rt.state.scannedHeight`. No `+ 1`: that would quote v4 one
+  block early at the V9 boundary (count 2 249 999 ⇒ v3).
+- **Calculator** (`computeDepositInterest(ccx, months, lockHeight?)`, used by the
+  calculator dialog and the Deposits rail): prices through the same
+  `priceDeposit`. Callers pass `quoteLockHeight(walletInfo)`: the larger known of
+  `networkHeight` / `currentHeight`.
 - The EAR / EIR display stays `base + (min(M, 12) − 1) × 0.1%`, which equals the
   v4 nominal rate.
 
 ## Consequences
 
-- From V9 the calculator, the rail, and the create-deposit preview show v4
-  amounts; before V9 they show v3, matching what the chain will pay.
+- From V9 the calculator, the rail, the create-deposit preview, the accepted row
+  and the parked row show v4 amounts; before V9 they show v3, matching what the
+  chain will pay.
+- An unknown height prices all of those the same way, so the preview of a deposit
+  and its accepted or parked row cannot disagree.
 - Mined deposits are priced by the SDK scan at their creating block, so the
   list and withdrawals follow the chain frame without app changes.
 - `acceptedDeposit` is a transient, display-only row. If the wallet is behind
   the tip, it can show the older frame until the deposit is mined.
 - `tests/real-sdk-deposit-quote.test.ts` pins the V9 boundary for
-  `previewCreateDeposit` and fails if a `999999999`-style sentinel returns to
-  `lib/`, `app/`, or `components/`.
+  `previewCreateDeposit` (V9 boundary and unknown heights) and fails if a
+  `999999999`-style sentinel returns to `lib/`, `app/`, or `components/`.
 
 ## Alternatives considered
 

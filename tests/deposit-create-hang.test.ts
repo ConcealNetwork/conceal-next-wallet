@@ -265,6 +265,26 @@ describe("createDeposit hang window", () => {
   });
 });
 
+describe("createDeposit accepted row lock height", () => {
+  it.each([
+    { scanned: 2_000_000, lockHeight: 2_000_000 },
+    { scanned: 0, lockHeight: UPGRADE_HEIGHT_V9 },
+  ])(
+    "prices an accepted, unmined deposit at scanned height $scanned",
+    async ({ scanned, lockHeight }) => {
+      await install({ scanned });
+      const { realSdkDepositService } = await import("@/lib/services/real-sdk/deposit.service");
+      const amount = 3 * ATOMIC;
+      const term = 12 * DEPOSIT_MIN_TERM_BLOCK;
+
+      const deposit = await realSdkDepositService.createDeposit({ amount: 3, durationMonths: 12 });
+
+      expect(deposit.queued).toBeUndefined();
+      expect(deposit.interest.atomic).toBe(calculateDepositInterest({ amount, term, lockHeight }));
+    },
+  );
+});
+
 describe("deposit rebuild", () => {
   it("counts a failed fee call as a decoy fail instead of building without the node fee", async () => {
     const { rt, sendRawTransaction } = await install({

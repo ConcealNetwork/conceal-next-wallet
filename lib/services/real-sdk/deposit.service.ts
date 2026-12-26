@@ -1,6 +1,5 @@
 import {
   COIN_UNIT_PLACES,
-  calculateDepositInterest,
   DEPOSIT_MAX_TERM_MONTH,
   DEPOSIT_MIN_AMOUNT_COIN,
   DEPOSIT_MIN_TERM_BLOCK,
@@ -9,7 +8,7 @@ import {
   REMOTE_NODE_FEE_ATOMIC,
 } from "conceal-wallet-sdk";
 import { buildSpendTxMap } from "@/lib/deposits/deposit-status";
-import { quoteLockHeight } from "@/lib/deposits/interest-calc";
+import { priceDeposit } from "@/lib/deposits/interest-calc";
 import type {
   CreateDepositInput,
   DepositConstraints,
@@ -95,15 +94,10 @@ export const realSdkDepositService: DepositService = {
     await ensureSdkReady();
     const rt = requireRuntime();
     // `/getheight` is a block count (top index + 1): the first block that can include it.
-    const lockHeight = await rt.daemon.getHeight();
     const months = clampMonths(input.durationMonths);
     const termBlocks = months * DEPOSIT_MIN_TERM_BLOCK;
     const amountAtomic = Math.floor(input.amount) * ATOMIC_PER_CCX;
-    const interestAtomic = calculateDepositInterest({
-      amount: amountAtomic,
-      term: termBlocks,
-      lockHeight,
-    });
+    const interestAtomic = priceDeposit(amountAtomic, termBlocks, await rt.daemon.getHeight());
     return {
       interestCcx: interestAtomic / ATOMIC_PER_CCX,
       indicativeApr: deriveApr(amountAtomic, interestAtomic, termBlocks),
@@ -307,11 +301,7 @@ function acceptedDeposit(
   );
   if (matched) return matched;
   // A synced scan ends at the `/getheight` count, so this is the first includable block.
-  const interest = calculateDepositInterest({
-    amount: amountAtomic,
-    term: termBlocks,
-    lockHeight: height,
-  });
+  const interest = priceDeposit(amountAtomic, termBlocks, height);
   return mapDeposit(
     {
       amount: amountAtomic,
@@ -346,11 +336,7 @@ function queuedDepositView(
 ): Deposit {
   const amountAtomic = Math.floor(input.amount) * ATOMIC_PER_CCX;
   const termBlocks = months * DEPOSIT_MIN_TERM_BLOCK;
-  const interestAtomic = calculateDepositInterest({
-    amount: amountAtomic,
-    term: termBlocks,
-    lockHeight: quoteLockHeight({ currentHeight: rt.state.scannedHeight }),
-  });
+  const interestAtomic = priceDeposit(amountAtomic, termBlocks, rt.state.scannedHeight);
   return {
     id: `${txHash}:0`,
     txHash,

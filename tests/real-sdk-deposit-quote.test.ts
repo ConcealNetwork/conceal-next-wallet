@@ -45,6 +45,14 @@ describe("previewCreateDeposit lock height", () => {
     const quote = await previewAt(2_250_000, 20_001, 12);
     expect(quote.interestCcx).toBe(1_200.06);
   });
+
+  it.each([0, Number.NaN, Number.MAX_SAFE_INTEGER])(
+    "quotes v4 (UPGRADE_HEIGHT_V9) when the height is unknown (%s)",
+    async (daemonHeight) => {
+      const quote = await previewAt(daemonHeight, 20_001, 12);
+      expect(quote.interestCcx).toBe(1_200.06);
+    },
+  );
 });
 
 describe("no sentinel lock height", () => {
