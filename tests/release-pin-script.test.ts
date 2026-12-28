@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  MAX_PLAUSIBLE_HEIGHT,
   parseDaemonHeight,
   pickPinnedHeight,
   readPinnedHeight,
@@ -55,6 +56,16 @@ describe("parseDaemonHeight", () => {
       expect(() => parseDaemonHeight(ok(height as number))).toThrow(/invalid height/);
     }
   });
+
+  it("rejects a height above the plausible maximum", () => {
+    for (const height of [MAX_PLAUSIBLE_HEIGHT + 1, 1_797_000_000_000, Number.MAX_SAFE_INTEGER]) {
+      expect(() => parseDaemonHeight(ok(height))).toThrow(/implausible height/);
+    }
+  });
+
+  it("accepts a height exactly at the plausible maximum", () => {
+    expect(parseDaemonHeight(ok(MAX_PLAUSIBLE_HEIGHT))).toBe(MAX_PLAUSIBLE_HEIGHT);
+  });
 });
 
 describe("readPinnedHeight", () => {
@@ -99,6 +110,16 @@ describe("pickPinnedHeight", () => {
     ]);
     expect(picked.height).toBe(2207560);
     expect(picked.source).toBe(NODE_B);
+  });
+
+  it("falls through to the next node when the first height is implausibly high", () => {
+    const picked = pickPinnedHeight([
+      answered(NODE_A, ok(MAX_PLAUSIBLE_HEIGHT + 1)),
+      answered(NODE_B, ok(2207560)),
+    ]);
+    expect(picked.height).toBe(2207560);
+    expect(picked.source).toBe(NODE_B);
+    expect(picked.errors).toEqual([`${NODE_A}: implausible height "10000001" (above 10000000)`]);
   });
 
   it("returns no height (one reason per node) when no node is usable", () => {
