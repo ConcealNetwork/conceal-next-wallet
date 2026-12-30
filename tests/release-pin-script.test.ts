@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DEFAULT_DAEMON_NODES } from "@/lib/config/config";
 import {
   MAX_PLAUSIBLE_HEIGHT,
   parseDaemonHeight,
@@ -19,8 +20,7 @@ import {
  * pin untouched, a lower height is refused, and `--force` overrides the refusal.
  */
 
-const NODE_A = "https://explorer.conceal.network/daemon/";
-const NODE_B = "https://ccxapi.conceal.network/daemon/";
+const [NODE_A, NODE_B] = DEFAULT_DAEMON_NODES;
 
 const ok = (height: number) => ({ status: "OK", height });
 const failed = (nodeUrl: string) => ({ nodeUrl, body: null, error: "fetch failed" });
@@ -161,6 +161,10 @@ describe("shouldWritePin", () => {
 
 const SCRIPT = path.join(process.cwd(), "scripts", "sync-release-pin.mjs");
 const TEST_VERSION = "0.0.0-test";
+// Each spawn is ~0.3 s idle but ~2.5 s under CPU contention; the per-spawn
+// timeout turns a hung child into a failed test instead of a stuck run.
+const SPAWN_TIMEOUT_MS = 20_000;
+const LOOP_TEST_TIMEOUT_MS = 90_000;
 
 const FETCH_STUB = `
 const replies = JSON.parse(process.env.RELEASE_PIN_TEST_REPLIES);
@@ -201,10 +205,15 @@ function runScript(
     {
       cwd: workDir,
       encoding: "utf8",
+      timeout: SPAWN_TIMEOUT_MS,
       env: { ...process.env, RELEASE_PIN_TEST_REPLIES: JSON.stringify(replies) },
     },
   );
 }
+
+/** Why a run failed, for assertion messages: the input, stderr and any spawn error. */
+const details = (input: unknown, run: ReturnType<typeof runScript>) =>
+  `${JSON.stringify(input)}\nexit ${run.status}${run.error ? ` (${run.error.message})` : ""}\n${run.stderr}`;
 
 describe("scripts/sync-release-pin.mjs (offline)", () => {
   it("writes { version, heightAtVersion } plus a trailing newline from a valid node", async () => {
@@ -213,42 +222,59 @@ describe("scripts/sync-release-pin.mjs (offline)", () => {
     expect(await readFile(pinFile, "utf8")).toBe(pinText(2226900));
   });
 
-  it("falls through to the next node and writes an integer for every hostile answer", async () => {
-    for (const hostile of [
-      { status: "OK", height: 2226999.5 },
-      { status: "OK", height: "2226999" },
-      { status: "OK", height: -1 },
-      { status: "OK", height: 0 },
-      { status: "OK", height: null },
-      { status: "BUSY", height: 2226999 },
-      null,
-      [],
-      "a string",
-    ]) {
-      const run = runScript({
-        [getHeightUrl(NODE_A)]: daemonReply(hostile),
-        [getHeightUrl(NODE_B)]: daemonReply(ok(2226900)),
-      });
-      const why = `${JSON.stringify(hostile)}\n${run.stderr}`;
-      expect(run.status, why).toBe(0);
-      const pin = JSON.parse(await readFile(pinFile, "utf8"));
-      expect(pin, why).toEqual({
-        version: TEST_VERSION,
-        heightAtVersion: 2226900,
-      });
-      expect(Number.isSafeInteger(pin.heightAtVersion), why).toBe(true);
-    }
-  });
+  it(
+    "falls through to the next node and writes an integer for every hostile answer",
+    async () => {
+      for (const hostile of [
+        { status: "OK", height: 2226999.5 },
+        { status: "OK", height: "2226999" },
+        { status: "OK", height: -1 },
+        { status: "OK", height: 0 },
+        { status: "OK", height: null },
+        { status: "BUSY", height: 2226999 },
+        null,
+        [],
+        "a string",
+      ]) {
+        const run = runScript({
+          [getHeightUrl(NODE_A)]: daemonReply(hostile),
+          [getHeightUrl(NODE_B)]: daemonReply(ok(2226900)),
+        });
+        const why = details(hostile, run);
+        expect(run.status, why).toBe(0);
+        const pin = JSON.parse(await readFile(pinFile, "utf8"));
+        expect(pin, why).toEqual({
+          version: TEST_VERSION,
+          heightAtVersion: 2226900,
+        });
+        expect(Number.isSafeInteger(pin.heightAtVersion), why).toBe(true);
+      }
+    },
+    LOOP_TEST_TIMEOUT_MS,
+  );
 
-  it("leaves the pin untouched when no node is usable", async () => {
-    await writeFile(pinFile, pinText(2226800));
-    const run = runScript({
-      [getHeightUrl(NODE_A)]: daemonReply({ status: "OK", height: "2226900" }),
-      [getHeightUrl(NODE_B)]: daemonReply(ok(0)),
-    });
-    expect(run.status).toBe(1);
-    expect(await readFile(pinFile, "utf8")).toBe(pinText(2226800));
-  });
+  it(
+    "rejects a non-integer, non-positive or non-number height before writing",
+    async () => {
+      await writeFile(pinFile, pinText(2226800));
+      for (const invalid of [
+        { status: "OK", height: 2226900.5 },
+        { status: "OK", height: -2226900 },
+        { status: "OK", height: "2226900" },
+        { status: "OK", height: null },
+        { status: "OK", height: true },
+        { status: "OK", height: Number.MAX_SAFE_INTEGER + 1 },
+      ]) {
+        const reply = daemonReply(invalid);
+        const run = runScript({ [getHeightUrl(NODE_A)]: reply, [getHeightUrl(NODE_B)]: reply });
+        const why = details(invalid, run);
+        expect(run.status, why).toBe(1);
+        expect(run.stderr, why).toMatch(/no node returned a valid height/);
+        expect(await readFile(pinFile, "utf8"), why).toBe(pinText(2226800));
+      }
+    },
+    LOOP_TEST_TIMEOUT_MS,
+  );
 
   it("refuses a lower height, and --force overrides the refusal", async () => {
     await writeFile(pinFile, pinText(2226900));
