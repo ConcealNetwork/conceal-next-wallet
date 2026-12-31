@@ -24,11 +24,7 @@ import {
 const CEREMONY_TIMEOUT_MS = 60_000;
 
 export type PasskeyErrorCode =
-  | "cancelled"
-  | "no-prf"
-  | "failed"
-  | "unsupported"
-  | "already-enrolled";
+  "cancelled" | "no-prf" | "failed" | "unsupported" | "already-enrolled";
 
 /** Typed failure so the UI can show the right message instead of a raw string. */
 export class PasskeyError extends Error {
