@@ -445,8 +445,7 @@ export type SendPipelineSuccess = {
 };
 
 export type SendPipelineResult =
-  | { ok: true; sent: SendPipelineSuccess }
-  | { ok: false; failure: SendPipelineFailure };
+  { ok: true; sent: SendPipelineSuccess } | { ok: false; failure: SendPipelineFailure };
 
 /**
  * Run the shared build+submit pipeline on `rt`.
@@ -661,8 +660,7 @@ function plainSendDestinations(
 
 /** Same failure classification as {@link SendPipelineFailure}. */
 export type SpendPipelineResult<Sent> =
-  | { ok: true; sent: Sent }
-  | { ok: false; failure: SendPipelineFailure };
+  { ok: true; sent: Sent } | { ok: false; failure: SendPipelineFailure };
 
 /** The owned deposit entry a withdraw intent redeems. */
 type OwnedDeposit = SdkRuntime["state"]["deposits"][number];

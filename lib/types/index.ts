@@ -106,13 +106,7 @@ export type SecondaryWalletStatus = {
 };
 
 export type TransactionType =
-  | "receive"
-  | "send"
-  | "deposit"
-  | "withdrawal"
-  | "fusion"
-  | "miner"
-  | "message";
+  "receive" | "send" | "deposit" | "withdrawal" | "fusion" | "miner" | "message";
 
 export type Transaction = {
   id: string;

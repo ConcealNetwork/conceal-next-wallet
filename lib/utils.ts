@@ -88,8 +88,7 @@ export function truncateAddress(address: string, head = 8, tail = 6): string {
 
 /** A bucketed past duration: the largest whole unit that fits, plus its count. */
 type RelativeBucket =
-  | { kind: "now" }
-  | { kind: "unit"; value: number; unit: Intl.RelativeTimeFormatUnit };
+  { kind: "now" } | { kind: "unit"; value: number; unit: Intl.RelativeTimeFormatUnit };
 
 /** Bucket an elapsed (non-negative) span in seconds into the unit `timeAgo` shows. */
 function bucketElapsedSeconds(seconds: number): RelativeBucket {
