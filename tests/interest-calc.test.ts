@@ -1,10 +1,48 @@
-import { DEPOSIT_HEIGHT_V5, UPGRADE_HEIGHT_V9 } from "conceal-wallet-sdk";
+import {
+  COIN_UNIT_PLACES,
+  calculateDepositInterest,
+  DEPOSIT_HEIGHT_V5,
+  DEPOSIT_MIN_TERM_BLOCK,
+  UPGRADE_HEIGHT_V9,
+} from "conceal-wallet-sdk";
 import { describe, expect, it } from "vitest";
 import {
   computeDepositInterest,
   getDepositTierIndex,
+  priceDeposit,
   quoteLockHeight,
 } from "@/lib/deposits/interest-calc";
+
+const ATOMIC = 10 ** COIN_UNIT_PLACES;
+
+describe("priceDeposit", () => {
+  const amount = 20_001 * ATOMIC;
+  const term = 12 * DEPOSIT_MIN_TERM_BLOCK;
+  const v4 = calculateDepositInterest({ amount, term, lockHeight: UPGRADE_HEIGHT_V9 });
+
+  it("prices a known height as given (no +1, no sentinel)", () => {
+    expect(priceDeposit(amount, term, 2_249_999)).toBe(
+      calculateDepositInterest({ amount, term, lockHeight: 2_249_999 }),
+    );
+    expect(priceDeposit(amount, term, 2_250_000)).toBe(v4);
+  });
+
+  it("is the one place that normalizes the height, so callers never pre-normalize", () => {
+    const unknown = [undefined, 0, -1, Number.NaN, 1.5, Number.MAX_SAFE_INTEGER];
+    for (const height of unknown) {
+      expect(priceDeposit(amount, term, height)).toBe(v4);
+    }
+    expect(priceDeposit(amount, term, quoteLockHeight({ currentHeight: 0 }))).toBe(v4);
+  });
+
+  it("is what computeDepositInterest prices with", () => {
+    for (const lockHeight of [undefined, 2_000_000, DEPOSIT_HEIGHT_V5 - 1]) {
+      expect(computeDepositInterest(20_001, 12, lockHeight).interestCcx).toBe(
+        priceDeposit(amount, term, lockHeight) / ATOMIC,
+      );
+    }
+  });
+});
 
 describe("getDepositTierIndex", () => {
   it("bands by principal", () => {

@@ -7,7 +7,8 @@ import {
 } from "conceal-wallet-sdk";
 
 // Shared deposit-interest estimator. Extracted from the calculator dialog so the
-// dialog and the Deposits rail compute identically.
+// dialog and the Deposits rail compute identically, and the one place that decides
+// which chain height frames a deposit quote (see priceDeposit).
 
 /** Tier index (0–2) for a CCX principal — selects the base-APR band. */
 export function getDepositTierIndex(ccx: number): number {
@@ -27,6 +28,14 @@ function isKnownHeight(height: number | undefined): height is number {
 }
 
 /**
+ * The height a quote is priced at: a real chain height, else `UPGRADE_HEIGHT_V9`
+ * (display only: previews v4, never 0 or a genesis-era frame).
+ */
+function pricingHeight(height: number | undefined): number {
+  return isKnownHeight(height) ? height : UPGRADE_HEIGHT_V9;
+}
+
+/**
  * Prospective lock height for a quote. Heights are block counts, i.e. the first block
  * that can include a new deposit. Unknown ⇒ `UPGRADE_HEIGHT_V9` (display only).
  */
@@ -35,7 +44,25 @@ export function quoteLockHeight(heights?: {
   currentHeight?: number;
 }): number {
   const known = [heights?.networkHeight, heights?.currentHeight].filter(isKnownHeight);
-  return known.length > 0 ? Math.max(...known) : UPGRADE_HEIGHT_V9;
+  return pricingHeight(known.length > 0 ? Math.max(...known) : undefined);
+}
+
+/**
+ * Interest (atomic units) a deposit of `amountAtomic` over `termBlocks` earns when it
+ * is created at `height`. The single owner of the quote lock height: `height` is passed
+ * as the caller knows it (`/getheight` count, scanned height, or {@link quoteLockHeight})
+ * and is normalized here, so no caller needs to pre-normalize.
+ */
+export function priceDeposit(
+  amountAtomic: number,
+  termBlocks: number,
+  height: number | undefined,
+): number {
+  return calculateDepositInterest({
+    amount: amountAtomic,
+    term: termBlocks,
+    lockHeight: pricingHeight(height),
+  });
 }
 
 export interface DepositInterestEstimate {
@@ -53,7 +80,7 @@ export interface DepositInterestEstimate {
  * validation). Guarding `months` too keeps the exported contract safe for callers
  * that don't pre-clamp the term (a non-positive term would otherwise drive `ear`
  * below `base` and return a negative period rate). `lockHeight` picks the interest
- * frame; unknown falls back to `UPGRADE_HEIGHT_V9`.
+ * frame (see {@link priceDeposit}).
  */
 export function computeDepositInterest(
   ccx: number,
@@ -74,12 +101,7 @@ export function computeDepositInterest(
   const atomic = ccx * mCoin;
   const termBlocks = months * DEPOSIT_MIN_TERM_BLOCK;
 
-  const interestAtomic = calculateDepositInterest({
-    amount: atomic,
-    term: termBlocks,
-    lockHeight: isKnownHeight(lockHeight) ? lockHeight : UPGRADE_HEIGHT_V9,
-  });
-  const interestCcx = interestAtomic / mCoin;
+  const interestCcx = priceDeposit(atomic, termBlocks, lockHeight) / mCoin;
 
   const base = DEPOSIT_RATE_V3[getDepositTierIndex(ccx)];
   const ear = base + (Math.min(months, 12) - 1) * 0.001;
