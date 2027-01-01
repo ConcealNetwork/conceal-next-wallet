@@ -77,7 +77,17 @@ async function main() {
     );
   }
 
-  const pin = { version, heightAtVersion: height };
+  // Guard the write itself: `pickPinnedHeight` already validated the daemon
+  // answer, but the value serialized here is re-checked and rebuilt locally so
+  // the only thing that reaches `writeFile` is an integer this script vouched
+  // for, not a value carried over from the network response. The check alone is
+  // not a taint barrier for CodeQL (`js/http-to-file-access`); the `Number(...)`
+  // conversion is, so do not drop it.
+  if (!Number.isSafeInteger(height) || height <= 0) {
+    fail(`refusing to write an invalid height "${String(height)}".`);
+  }
+
+  const pin = { version, heightAtVersion: Number(height) };
   await writeFile(PIN_FILE, `${JSON.stringify(pin, null, 2)}\n`);
   console.log(
     `[release-pin] ${PIN_FILE} → version ${version}, heightAtVersion ${height}` +
